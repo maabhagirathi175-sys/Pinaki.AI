@@ -1,0 +1,135 @@
+import asyncio
+import json
+import logging
+import time
+import uuid
+from datetime import datetime
+from typing import Dict, List, Any, Optional, Callable
+
+# --- LOGGING CONFIGURATION ---
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[logging.StreamHandler(), logging.FileHandler("agent_core.log")]
+)
+logger = logging.getLogger("AetherGorgon")
+
+class ToolRegistry:
+    """Advanced registry for managing agent capabilities."""
+    def __init__(self):
+        self._tools: Dict[str, Callable] = {}
+
+    def register(self, name: str):
+        def decorator(func: Callable):
+            self._tools[name] = func
+            return func
+        return decorator
+
+    async def execute(self, name: str, **kwargs) -> Any:
+        if name not in self._tools:
+            raise ValueError(f"Tool '{name}' not found in registry.")
+        return await self._tools[name](**kwargs)
+
+class MemoryController:
+    """Manages short-term context and long-term state persistence."""
+    def __init__(self, persistent_file: str = "memory_vault.json"):
+        self.persistent_file = persistent_file
+        self.context_window: List[Dict] = []
+        self.state_map: Dict[str, Any] = {}
+        self._initialize_vault()
+
+    def _initialize_vault(self):
+        try:
+            with open(self.persistent_file, "r") as f:
+                data = json.load(f)
+                self.state_map = data.get("state", {})
+                logger.info("Memory vault synchronized.")
+        except FileNotFoundError:
+            self.state_map = {"startup_time": str(datetime.now())}
+
+    def commit(self, role: str, content: str):
+        entry = {
+            "id": str(uuid.uuid4()),
+            "timestamp": time.time(),
+            "role": role,
+            "content": content
+        }
+        self.context_window.append(entry)
+        # Keep context window efficient
+        if len(self.context_window) > 50:
+            self.context_window.pop(0)
+        
+        # Save state to disk
+        with open(self.persistent_file, "w") as f:
+            json.dump({"state": self.state_map, "logs": self.context_window}, f, indent=4)
+
+class AetherGorgonAgent:
+    """The Primary Autonomous Orchestrator."""
+    def __init__(self, agent_id: str):
+        self.id = agent_id
+        self.tools = ToolRegistry()
+        self.memory = MemoryController(f"{agent_id}_vault.json")
+        self.is_running = False
+        
+        # Setup Default Tools
+        self._setup_tools()
+
+    def _setup_tools(self):
+        @self.tools.register("sys_analyze")
+        async def sys_analyze(data: str):
+            logger.info("Executing System Analysis...")
+            return f"Heuristic analysis complete for: {data[:20]}..."
+
+        @self.tools.register("math_engine")
+        async def math_engine(expr: str):
+            # In a real scenario, use a safe eval or math library
+            return f"Result: {eval(expr)}"
+
+    async def cognitive_cycle(self, user_input: str):
+        """The main Reasoning-Action-Observation loop."""
+        self.memory.commit("user", user_input)
+        
+        # Step 1: Deconstruction (Internal Monologue)
+        print(f"\n[INTERNAL_MONOLOGUE]: Processing signal '{user_input}'...")
+        await asyncio.sleep(0.5) # Simulate neural latency
+        
+        # Step 2: Tool Selection Logic
+        # (This is where you would call an LLM to decide which tool to use)
+        if "calculate" in user_input.lower():
+            action = "math_engine"
+            params = {"expr": "2**10"} # Mocked parameter extraction
+        else:
+            action = "sys_analyze"
+            params = {"data": user_input}
+
+        # Step 3: Action Execution
+        try:
+            observation = await self.tools.execute(action, **params)
+        except Exception as e:
+            observation = f"Execution Error: {str(e)}"
+
+        # Step 4: Final Synthesis
+        response = f"STARK LOGIC: {observation}. Operational status: NOMINAL."
+        self.memory.commit("agent", response)
+        
+        return response
+
+# --- TERMINAL INTERFACE ---
+async def start_terminal_session():
+    agent = AetherGorgonAgent("AG-01")
+    print(f"--- {agent.id} KERNEL ONLINE ---")
+    
+    try:
+        while True:
+            query = input("\n[INPUT] > ")
+            if query.lower() in ["exit", "shutdown", "q"]:
+                break
+            
+            response = await agent.cognitive_cycle(query)
+            print(f"\n[RESPONSE] > {response}")
+            
+    except KeyboardInterrupt:
+        print("\nEmergency Shutdown Initiated.")
+
+if __name__ == "__main__":
+    asyncio.run(start_terminal_session())
